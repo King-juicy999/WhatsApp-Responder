@@ -1,19 +1,11 @@
 # WhatsApp Responder
 
-A tool for automating WhatsApp responses.
+A FastAPI-based service that automatically replies to WhatsApp direct messages during sleep hours.
 
-## Getting Started
+## Status
 
-1. Clone the repository
-2. Install dependencies
-3. Configure and run
+Initialized. Planning phase.
 
-## Features
+## History
 
-- Automated response generation
-- Custom response rules
-- Integration with WhatsApp Web/API
-
-## License
-
-MIT License
+- 2026-12-24: Project initialized.
