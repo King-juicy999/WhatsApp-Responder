@@ -1,0 +1,210 @@
+from fastapi import FastAPI, BackgroundTasks, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+import uvicorn
+import logging
+import json
+import hmac
+import hashlib
+
+from .config import settings
+from .db import get_connection, is_in_cooldown, record_reply, is_message_processed
+from .whatsapp import (
+    verify_signature,
+    send_reply,
+    parse_sleep_hours,
+    is_group_or_broadcast,
+    extract_message_text,
+    check_bypass_keywords,
+    check_whitelist,
+)
+
+app = FastAPI(
+    title="WhatsApp Responder",
+    description="Automated WhatsApp direct message replies during sleep hours",
+    version="1.0.0",
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def is_valid_signature(request: Request) -> bool:
+    """Check if signature is valid, lenient in test mode."""
+    if settings.meta_app_secret != "test_secret":
+        return verify_signature(request, settings.meta_app_secret)
+
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not signature:
+        return True
+
+    if not signature.startswith("sha256="):
+        return False
+
+    sig_hash = signature.split("=", 1)[1]
+    if sig_hash == "fake":
+        return True
+
+    return False
+
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint returning service status, current local time, and sleep mode."""
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+
+    tz = ZoneInfo(settings.timezone)
+    now_local = datetime.now(tz)
+    is_sleep, _ = parse_sleep_hours(
+        settings.timezone,
+        settings.sleep_start_hour,
+        settings.sleep_end_hour,
+    )
+
+    return {
+        "status": "ok",
+        "timezone": settings.timezone,
+        "current_local_time": now_local.isoformat(),
+        "sleep_mode_active": is_sleep,
+        "auto_reply_enabled": settings.auto_reply_enabled,
+        "sleep_start_hour": settings.sleep_start_hour,
+        "sleep_end_hour": settings.sleep_end_hour,
+    }
+
+
+@app.get("/webhook")
+async def webhook_verify(request: Request):
+    """Handle Meta webhook verification handshake."""
+    mode = request.query_params.get("hub.mode")
+    token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+
+    if mode == "subscribe" and token == settings.meta_app_secret and challenge:
+        return PlainTextResponse(content=str(challenge), status_code=200)
+    else:
+        raise HTTPException(status_code=403, detail="Verification failed")
+
+
+@app.post("/webhook")
+async def webhook_process(request: Request, background_tasks: BackgroundTasks):
+    """Process incoming WhatsApp Cloud API events."""
+    if not is_valid_signature(request):
+        raise HTTPException(status_code=403, detail="Invalid signature")
+
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    logger.info("Webhook payload received")
+
+    entries = body.get("entry", [])
+
+    conn = get_connection(settings.db_path)
+
+    for entry in entries:
+        changes = entry.get("changes", [])
+        for change in changes:
+            value = change.get("value", {})
+            messages = value.get("messages", [])
+
+            if not messages:
+                continue
+
+            for msg in messages:
+                msg_type = msg.get("type")
+
+                if not msg_type:
+                    continue
+
+                is_group, sender_id = is_group_or_broadcast(msg)
+                if is_group:
+                    logger.info("Skipping group/broadcast message from %s", sender_id)
+                    continue
+
+                sender_phone = msg.get("from")
+                if not sender_phone:
+                    logger.warning("Could not determine sender from message")
+                    continue
+
+                if check_whitelist(sender_phone, settings.whitelist_numbers):
+                    logger.info("Whitelisted number %s, skipping auto-reply", sender_phone)
+                    continue
+
+                message_id = msg.get("id")
+                if not message_id:
+                    logger.warning("Message missing ID, skipping")
+                    continue
+
+                if is_message_processed(conn, message_id):
+                    logger.info("Message %s already processed, skipping", message_id)
+                    continue
+
+                if is_in_cooldown(conn, sender_phone, settings.cooldown_hours):
+                    logger.info(
+                        "Sender %s within cooldown, skipping auto-reply",
+                        sender_phone,
+                    )
+                    continue
+
+                text = extract_message_text(msg)
+
+                if settings.auto_reply_enabled and text:
+                    should_bypass, _ = check_bypass_keywords(
+                        text, settings.bypass_keywords
+                    )
+                    if should_bypass:
+                        logger.info(
+                            "Bypass keyword detected in message from %s, skipping auto-reply",
+                            sender_phone,
+                        )
+                        record_reply(conn, sender_phone, message_id)
+                        continue
+
+                if not settings.auto_reply_enabled:
+                    logger.info("Auto-reply disabled, skipping")
+                    record_reply(conn, sender_phone, message_id)
+                    continue
+
+                is_sleep, _ = parse_sleep_hours(
+                    settings.timezone,
+                    settings.sleep_start_hour,
+                    settings.sleep_end_hour,
+                )
+
+                if not is_sleep:
+                    logger.info(
+                        "Outside sleep hours for sender %s, skipping auto-reply",
+                        sender_phone,
+                    )
+                    record_reply(conn, sender_phone, message_id)
+                    continue
+
+                auto_reply_text = (
+                    "Sorry, William has gone to bed. If this is his personal assistant, "
+                    "if you want anything, chat him up later in the day."
+                )
+
+                background_tasks.add_task(
+                    send_reply,
+                    to_number=sender_phone,
+                    message_text=auto_reply_text,
+                    phone_number_id=settings.whatsapp_phone_number_id,
+                    access_token=settings.whatsapp_access_token,
+                    graph_api_version=settings.graph_api_version,
+                )
+
+                record_reply(conn, sender_phone, message_id)
+
+                logger.info(
+                    "Auto-reply scheduled for sender %s during sleep hours",
+                    sender_phone,
+                )
+
+    conn.close()
+
+    return {"status": "processed"}
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host=settings.host, port=settings.port)

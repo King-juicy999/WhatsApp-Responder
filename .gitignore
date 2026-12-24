@@ -1,26 +1,10 @@
-# Dependencies
-node_modules/
-
-# Environment
+# .gitignore
+*.pyc
+__pycache__/
 .env
-.env.local
-*.env.local
-
-# IDE
+.pytest_cache/
 .vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
+venv/
+.venv/
+db.sqlite3
 .DS_Store
-Thumbs.db
-
-# Build outputs
-dist/
-build/
-*.log
-
-# Temporary files
-*.tmp
-*.temp
