@@ -57,6 +57,9 @@ class Settings(BaseModel):
     meta_app_secret: str = Field(
         default_factory=lambda: os.getenv("META_APP_SECRET") or "test_secret"
     )
+    webhook_verify_token: str = Field(
+        default_factory=lambda: os.getenv("WEBHOOK_VERIFY_TOKEN") or ""
+    )
     timezone: str = Field(
         default_factory=lambda: os.getenv("TIMEZONE") or "Africa/Lagos"
     )

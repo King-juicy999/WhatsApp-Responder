@@ -49,14 +49,19 @@ class TestWebhookGetVerification:
 
     def test_webhook_verify_success(self):
         """Successful webhook verification returns hub.challenge."""
-        response = client.get(
-            "/webhook",
-            params={
-                "hub.mode": "subscribe",
-                "hub.verify_token": settings.meta_app_secret,
-                "hub.challenge": "test_challenge_123",
-            },
-        )
+        original_token = settings.webhook_verify_token
+        settings.webhook_verify_token = "test_verify_token"
+        try:
+            response = client.get(
+                "/webhook",
+                params={
+                    "hub.mode": "subscribe",
+                    "hub.verify_token": "test_verify_token",
+                    "hub.challenge": "test_challenge_123",
+                },
+            )
+        finally:
+            settings.webhook_verify_token = original_token
         assert response.status_code == 200
         assert response.text == "test_challenge_123"
 

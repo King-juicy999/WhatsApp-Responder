@@ -10,6 +10,7 @@ import hmac
 import hashlib
 
 from .config import settings
+from .ai import generate_ai_reply
 from .db import get_connection, is_in_cooldown, record_reply, is_message_processed, mark_message_processed
 from .whatsapp import (
     verify_signature,
@@ -110,10 +111,30 @@ async def webhook_verify(request: Request):
     token = request.query_params.get("hub.verify_token")
     challenge = request.query_params.get("hub.challenge")
 
-    if mode == "subscribe" and token == settings.meta_app_secret and challenge:
+    if mode == "subscribe" and settings.webhook_verify_token and token and hmac.compare_digest(token, settings.webhook_verify_token) and challenge:
         return PlainTextResponse(content=str(challenge), status_code=200)
     else:
         raise HTTPException(status_code=403, detail="Verification failed")
+
+
+async def send_sleep_reply(
+    incoming_text: str | None,
+    fallback_text: str,
+    to_number: str,
+    phone_number_id: str,
+    access_token: str,
+    graph_api_version: str,
+) -> None:
+    """Generate an AI reply (with fallback) and send it via Graph API."""
+    reply_text, source = await generate_ai_reply(incoming_text, fallback_text)
+    logger.info("Reply ready for %s [source=%s]: %s", to_number, source, reply_text)
+    await send_reply(
+        to_number=to_number,
+        message_text=reply_text,
+        phone_number_id=phone_number_id,
+        access_token=access_token,
+        graph_api_version=graph_api_version,
+    )
 
 
 @app.post("/webhook")
@@ -217,9 +238,10 @@ async def webhook_process(request: Request, background_tasks: BackgroundTasks):
                 )
 
                 background_tasks.add_task(
-                    send_reply,
+                    send_sleep_reply,
+                    incoming_text=text,
+                    fallback_text=auto_reply_text,
                     to_number=sender_phone,
-                    message_text=auto_reply_text,
                     phone_number_id=settings.whatsapp_phone_number_id,
                     access_token=settings.whatsapp_access_token,
                     graph_api_version=settings.graph_api_version,
