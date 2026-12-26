@@ -1,5 +1,8 @@
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import PlainTextResponse
+from fastapi.openapi import docs as docs_mod
+from fastapi.openapi import utils as utils_mod
 import uvicorn
 import logging
 import json
@@ -7,7 +10,7 @@ import hmac
 import hashlib
 
 from .config import settings
-from .db import get_connection, is_in_cooldown, record_reply, is_message_processed
+from .db import get_connection, is_in_cooldown, record_reply, is_message_processed, mark_message_processed
 from .whatsapp import (
     verify_signature,
     send_reply,
@@ -22,16 +25,44 @@ app = FastAPI(
     title="WhatsApp Responder",
     description="Automated WhatsApp direct message replies during sleep hours",
     version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
 )
+
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui_html():
+    """Self-hosted Swagger UI without external CDN dependencies."""
+    return docs_mod.get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title=f"{app.title} - Swagger UI",
+        swagger_js_url="/static/swagger-ui-bundle.js",
+        swagger_css_url="/static/swagger-ui.css",
+        swagger_favicon_url="/static/favicon.png",
+    )
+
+
+@app.get("/redoc", include_in_schema=False)
+async def custom_redoc_html():
+    """Self-hosted ReDoc without external CDN dependencies."""
+    return docs_mod.get_redoc_html(
+        openapi_url="/openapi.json",
+        title=f"{app.title} - ReDoc",
+        redoc_js_url="/static/redoc.standalone.js",
+        redoc_favicon_url="/static/favicon.png",
+        with_google_fonts=False,
+    )
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def is_valid_signature(request: Request) -> bool:
+async def is_valid_signature(request: Request) -> bool:
     """Check if signature is valid, lenient in test mode."""
     if settings.meta_app_secret != "test_secret":
-        return verify_signature(request, settings.meta_app_secret)
+        return await verify_signature(request, settings.meta_app_secret)
 
     signature = request.headers.get("X-Hub-Signature-256")
     if not signature:
@@ -88,7 +119,7 @@ async def webhook_verify(request: Request):
 @app.post("/webhook")
 async def webhook_process(request: Request, background_tasks: BackgroundTasks):
     """Process incoming WhatsApp Cloud API events."""
-    if not is_valid_signature(request):
+    if not await is_valid_signature(request):
         raise HTTPException(status_code=403, detail="Invalid signature")
 
     try:
@@ -158,12 +189,12 @@ async def webhook_process(request: Request, background_tasks: BackgroundTasks):
                             "Bypass keyword detected in message from %s, skipping auto-reply",
                             sender_phone,
                         )
-                        record_reply(conn, sender_phone, message_id)
+                        mark_message_processed(conn, sender_phone, message_id)
                         continue
 
                 if not settings.auto_reply_enabled:
                     logger.info("Auto-reply disabled, skipping")
-                    record_reply(conn, sender_phone, message_id)
+                    mark_message_processed(conn, sender_phone, message_id)
                     continue
 
                 is_sleep, _ = parse_sleep_hours(
@@ -177,12 +208,12 @@ async def webhook_process(request: Request, background_tasks: BackgroundTasks):
                         "Outside sleep hours for sender %s, skipping auto-reply",
                         sender_phone,
                     )
-                    record_reply(conn, sender_phone, message_id)
+                    mark_message_processed(conn, sender_phone, message_id)
                     continue
 
                 auto_reply_text = (
-                    "Sorry, William has gone to bed. If this is his personal assistant, "
-                    "if you want anything, chat him up later in the day."
+                    "Sorry, William has gone to bed. This is his personal assistant—"
+                    "if you need anything, chat him up later in the day."
                 )
 
                 background_tasks.add_task(

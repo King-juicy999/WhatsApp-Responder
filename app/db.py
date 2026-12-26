@@ -64,6 +64,19 @@ def record_reply(conn: sqlite3.Connection, sender: str, message_id: str) -> None
     conn.commit()
 
 
+def mark_message_processed(conn: sqlite3.Connection, sender: str, message_id: str) -> None:
+    """Mark a message ID as processed without triggering sender cooldown."""
+    now_utc = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO processed_messages (message_id, sender, received_at)
+        VALUES (?, ?, ?)
+    """,
+        (message_id, sender, now_utc),
+    )
+    conn.commit()
+
+
 def is_message_processed(conn: sqlite3.Connection, message_id: str) -> bool:
     """Check if a message ID has already been processed."""
     row = conn.execute(

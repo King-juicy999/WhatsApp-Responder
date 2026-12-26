@@ -4,4 +4,3 @@ httpx
 python-dotenv
 pytest
 pytest-asyncio
-sqlite3  # included in Python stdlib

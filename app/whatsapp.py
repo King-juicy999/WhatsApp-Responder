@@ -122,9 +122,12 @@ def extract_message_text(message: Dict[str, Any]) -> Optional[str]:
     msg_type = message.get("type")
 
     if msg_type == "text":
-        body = message.get("text")
-        if body:
-            return body
+        text_obj = message.get("text")
+        if isinstance(text_obj, dict):
+            body = text_obj.get("body")
+            return body if isinstance(body, str) else None
+        if isinstance(text_obj, str):
+            return text_obj
 
     return None
 
@@ -141,7 +144,10 @@ def check_bypass_keywords(
 
     text_upper = text.upper()
     for keyword in bypass_keywords:
-        pattern = r"\b" + re.escape(keyword) + r"\b"
+        kw = keyword.strip().upper()
+        if not kw:
+            continue
+        pattern = r"\b" + re.escape(kw) + r"\b"
         if re.search(pattern, text_upper):
             return True, True
 

@@ -8,3 +8,5 @@ venv/
 .venv/
 db.sqlite3
 .DS_Store
+server_out.log
+server_err.log
