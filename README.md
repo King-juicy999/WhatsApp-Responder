@@ -77,7 +77,7 @@ WhatsApp-Responder/
 **Windows (PowerShell):**
 
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/King-juicy999/WhatsApp-Responder.git
 cd WhatsApp-Responder
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -88,7 +88,7 @@ Copy-Item .env.example .env
 **macOS / Linux:**
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/King-juicy999/WhatsApp-Responder.git
 cd WhatsApp-Responder
 python3 -m venv .venv
 source .venv/bin/activate
